@@ -1,0 +1,43 @@
+package de.craftsblock.logging;
+
+import java.util.function.Consumer;
+
+public interface Logger {
+
+    void info(String text);
+
+    void info(String format, Object... args);
+
+    void warning(String text);
+
+    void warning(String format, Object... args);
+
+    void error(String text);
+
+    void error(String format, Object... args);
+
+    void error(Throwable throwable);
+
+    void error(String message, Throwable throwable);
+
+    void debug(String text);
+
+    void debug(String format, Object... args);
+
+    Logger cloneWithName(String name);
+
+    boolean isDebug();
+
+    void setDebug(boolean debug);
+
+    void atomic(Consumer<Logger> action);
+
+    void consoleOnly(Consumer<Logger> action);
+
+    void flush();
+
+    default String format(String format, Object... args) {
+        return String.format(format, args);
+    }
+
+}

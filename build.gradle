@@ -1,5 +1,5 @@
 plugins {
-    id "de.craftsblock.gradle.publish" version "0.0.20" apply false
+    id "de.craftsblock.gradle.publish" version "0.0.21" apply false
 }
 
 group = "de.craftsblock"

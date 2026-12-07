@@ -1,42 +1,133 @@
 package de.craftsblock.logging;
 
 import de.craftsblock.logging.internal.*;
+import de.craftsblock.logging.mutate.LogLineMutator;
 
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.net.http.HttpClient;
+import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
-final class AsyncLogger implements Logger {
+public final class AsyncLogger implements Logger {
+
+    private static final Object[] EMPTY_ARGS = new Object[0];
 
     private final LoggingWorker worker;
+    private final List<LogLineMutator> mutators;
+    private final AtomicInteger activeHandles;
+    private final AtomicBoolean closed = new AtomicBoolean(false);
+
+    private final boolean fileLogging;
+    private final Path logDirectory;
+    private final int maxLogFiles;
+
     private final String name;
     private final List<LogEvent> atomicEvents;
     private final LogDestination destination;
 
-    private boolean debug;
+    private volatile boolean debug;
 
-    AsyncLogger(
+    private AsyncLogger(Builder builder) {
+        this.fileLogging = builder.fileLogging;
+        this.logDirectory = builder.logDirectory;
+        this.maxLogFiles = builder.maxLogFiles;
+        this.debug = builder.debug;
+        this.name = builder.name;
+        this.mutators = new CopyOnWriteArrayList<>(builder.mutators);
+        this.activeHandles = new AtomicInteger(1);
+        this.atomicEvents = null;
+        this.destination = LogDestination.BOTH;
+
+        FileAppender appender = null;
+        if (builder.fileLogging) {
+            try {
+                appender = new FileAppender(builder.logDirectory, builder.maxLogFiles);
+            } catch (IOException e) {
+                throw new IllegalStateException("Could not initialize file logging", e);
+            }
+        }
+
+        this.worker = new LoggingWorker(
+                System.out,
+                System.err,
+                appender,
+                new LogFormatter(),
+                mutators
+        );
+    }
+
+    private AsyncLogger(
             LoggingWorker worker,
+            List<LogLineMutator> mutators,
+            AtomicInteger activeHandles,
+            boolean fileLogging,
+            Path logDirectory,
+            int maxLogFiles,
             boolean debug,
             String name,
             List<LogEvent> atomicEvents,
             LogDestination destination
     ) {
-
         this.worker = worker;
+        this.mutators = mutators;
+        this.activeHandles = activeHandles;
+        this.fileLogging = fileLogging;
+        this.logDirectory = logDirectory;
+        this.maxLogFiles = maxLogFiles;
         this.debug = debug;
         this.name = name;
         this.atomicEvents = atomicEvents;
         this.destination = destination;
     }
 
+    public static Builder newBuilder() {
+        return new Builder();
+    }
+
+    public static AsyncLogger newInstance() {
+        return newBuilder().build();
+    }
+
+    public static AsyncLogger newInstance(Consumer<Builder> configurator) {
+        Objects.requireNonNull(configurator, "configurator");
+
+        Builder builder = newBuilder();
+        configurator.accept(builder);
+        return builder.build();
+    }
+
+    public Builder toBuilder() {
+        Builder builder = new Builder()
+                .fileLogging(fileLogging)
+                .logDirectory(logDirectory)
+                .maxLogFiles(maxLogFiles)
+                .debug(debug)
+                .name(name);
+
+        for (LogLineMutator mutator : mutators) {
+            builder.mutator(mutator);
+        }
+
+        return builder;
+    }
+
     private Logger scoped(List<LogEvent> collector, LogDestination destination) {
         return new AsyncLogger(
                 worker,
+                mutators,
+                activeHandles,
+                fileLogging,
+                logDirectory,
+                maxLogFiles,
                 debug,
                 name,
                 collector,
@@ -44,38 +135,29 @@ final class AsyncLogger implements Logger {
         );
     }
 
-    private void log(
-            LogLevel level,
-            String template,
-            Object... args
-    ) {
+    private void log(LogLevel level, String template, Object... args) {
         if (level == LogLevel.DEBUG && !debug) {
             return;
         }
 
-        FormattedMessage message = MessageFormatter.format(template, args);
-        String threadName = Thread.currentThread()
-                .getName()
-                .replaceFirst("CraftsNet(\\s+)?", "");
-
-        String effectiveName = name != null
-                ? name
-                : threadName;
+        String threadName = Thread.currentThread().getName();
+        String effectiveName = name != null ? name : threadName;
+        Object[] safeArgs = (args == null || args.length == 0) ? EMPTY_ARGS : args.clone();
 
         LogEvent event = new LogEvent(
                 OffsetDateTime.now(),
                 level,
                 effectiveName,
                 threadName,
-                message.console(),
-                message.file(),
+                template,
+                safeArgs,
                 destination
         );
 
         if (atomicEvents != null) {
             atomicEvents.add(event);
         } else {
-            worker.submit(LogBatch.events(List.of(event)));
+            worker.submit(LogBatch.ofEvents(List.of(event)));
         }
     }
 
@@ -142,8 +224,18 @@ final class AsyncLogger implements Logger {
 
     @Override
     public Logger cloneWithName(String name) {
+        if (closed.get()) {
+            throw new IllegalStateException("Cannot clone a closed logger");
+        }
+
+        activeHandles.incrementAndGet();
         return new AsyncLogger(
                 worker,
+                mutators,
+                activeHandles,
+                fileLogging,
+                logDirectory,
+                maxLogFiles,
                 debug,
                 name,
                 atomicEvents,
@@ -174,7 +266,7 @@ final class AsyncLogger implements Logger {
             action.accept(scoped(events, destination));
         } finally {
             if (!events.isEmpty()) {
-                worker.submit(LogBatch.events(events));
+                worker.submit(LogBatch.ofEvents(events));
             }
         }
     }
@@ -182,13 +274,86 @@ final class AsyncLogger implements Logger {
     @Override
     public void consoleOnly(Consumer<Logger> action) {
         Objects.requireNonNull(action, "action");
-
         action.accept(scoped(atomicEvents, LogDestination.CONSOLE));
+    }
+
+    @Override
+    public void registerMutator(LogLineMutator mutator) {
+        mutators.add(Objects.requireNonNull(mutator, "mutator"));
+    }
+
+    @Override
+    public void unregisterMutator(LogLineMutator mutator) {
+        mutators.remove(mutator);
     }
 
     @Override
     public void flush() {
         worker.flush();
+    }
+
+    @Override
+    public void close() {
+        if (!closed.compareAndSet(false, true)) {
+            return;
+        }
+
+        if (activeHandles.decrementAndGet() <= 0) {
+            worker.close();
+        }
+    }
+
+    public static final class Builder {
+
+        private boolean fileLogging = true;
+        private Path logDirectory = Path.of("logs");
+        private int maxLogFiles = 10;
+        private boolean debug = false;
+        private String name = null;
+
+        private final List<LogLineMutator> mutators = new CopyOnWriteArrayList<>();
+
+        private Builder() {
+        }
+
+        public Builder fileLogging(boolean enabled) {
+            this.fileLogging = enabled;
+            return this;
+        }
+
+        public Builder logDirectory(Path directory) {
+            this.logDirectory = Objects.requireNonNull(directory, "directory");
+            return this;
+        }
+
+        public Builder maxLogFiles(int maximum) {
+            if (maximum < 0) {
+                throw new IllegalArgumentException("maximum cannot be negative");
+            }
+
+            this.maxLogFiles = maximum;
+            return this;
+        }
+
+        public Builder debug(boolean enabled) {
+            this.debug = enabled;
+            return this;
+        }
+
+        public Builder name(String name) {
+            this.name = name;
+            return this;
+        }
+
+        public Builder mutator(LogLineMutator mutator) {
+            mutators.add(Objects.requireNonNull(mutator, "mutator"));
+            return this;
+        }
+
+        public AsyncLogger build() {
+            return new AsyncLogger(this);
+        }
+
     }
 
 }

@@ -33,7 +33,6 @@ public final class LoggingWorker implements AutoCloseable {
             LogFormatter formatter,
             List<LogLineMutator> mutators
     ) {
-
         this.consoleOut = consoleOut;
         this.consoleErr = consoleErr;
         this.fileAppender = fileAppender;
@@ -51,14 +50,14 @@ public final class LoggingWorker implements AutoCloseable {
 
     public synchronized void submit(LogBatch batch) {
         if (!accepting.get()) {
-            throw new IllegalStateException("Logging is shutting down");
+            return;
         }
 
         queue.add(batch);
     }
 
     private void run() {
-        while (accepting.get() || !queue.isEmpty()) {
+        while (true) {
             try {
                 LogBatch batch = queue.take();
                 for (LogEvent event : batch.events()) {
@@ -72,7 +71,14 @@ public final class LoggingWorker implements AutoCloseable {
 
                     batch.barrier().run();
                 }
+
+                if (batch.shutdown()) {
+                    break;
+                }
             } catch (InterruptedException ignored) {
+                if (!accepting.get() && queue.isEmpty()) {
+                    break;
+                }
             } catch (Throwable failure) {
                 failure.printStackTrace(consoleErr);
             }
@@ -88,7 +94,9 @@ public final class LoggingWorker implements AutoCloseable {
     }
 
     private void process(LogEvent event) throws Exception {
-        String consoleLine = formatter.format(event, true);
+        FormattedMessage formatted = MessageFormatter.format(event.template(), event.arguments());
+
+        String consoleLine = formatter.format(event, formatted.console());
         consoleLine = mutate(consoleLine);
 
         PrintStream destination = event.level() == LogLevel.ERROR
@@ -99,13 +107,17 @@ public final class LoggingWorker implements AutoCloseable {
         destination.println(consoleLine);
 
         if (fileAppender != null && event.destination() == LogDestination.BOTH) {
-            String fileLine = formatter.format(event, false);
+            String fileLine = formatter.format(event, formatted.file());
             fileLine = mutate(fileLine);
             fileAppender.append(fileLine);
         }
     }
 
     private String mutate(String line) {
+        if (mutators.isEmpty()) {
+            return line;
+        }
+
         String current = line;
         for (LogLineMutator mutator : mutators) {
             String changed = mutator.mutate(current);
@@ -125,7 +137,14 @@ public final class LoggingWorker implements AutoCloseable {
         }
 
         CountDownLatch latch = new CountDownLatch(1);
-        submit(LogBatch.barrier(latch::countDown));
+        synchronized (this) {
+            if (!accepting.get()) {
+                join();
+                return;
+            }
+
+            queue.add(LogBatch.ofBarrier(latch::countDown));
+        }
 
         try {
             latch.await();
@@ -145,13 +164,16 @@ public final class LoggingWorker implements AutoCloseable {
     }
 
     @Override
-    public synchronized void close() {
-        if (!accepting.compareAndSet(true, false)) {
-            join();
-            return;
+    public void close() {
+        synchronized (this) {
+            if (!accepting.compareAndSet(true, false)) {
+                join();
+                return;
+            }
+
+            queue.add(LogBatch.ofShutdown());
         }
 
-        thread.interrupt();
         join();
 
         try {

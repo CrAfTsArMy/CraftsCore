@@ -4,19 +4,24 @@ import java.util.List;
 
 public record LogBatch(
         List<LogEvent> events,
-        Runnable barrier
+        Runnable barrier,
+        boolean shutdown
 ) {
 
     public LogBatch {
         events = List.copyOf(events);
     }
 
-    public static LogBatch events(List<LogEvent> events) {
-        return new LogBatch(events, null);
+    public static LogBatch ofEvents(List<LogEvent> events) {
+        return new LogBatch(events, null, false);
     }
 
-    public static LogBatch barrier(Runnable action) {
-        return new LogBatch(List.of(), action);
+    public static LogBatch ofBarrier(Runnable action) {
+        return new LogBatch(List.of(), action, false);
+    }
+
+    public static LogBatch ofShutdown() {
+        return new LogBatch(List.of(), null, true);
     }
 
 }

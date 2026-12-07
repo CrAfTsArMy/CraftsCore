@@ -2,18 +2,19 @@ package de.craftsblock.logging;
 
 import java.util.Objects;
 
-public final class LogValue {
+public interface LogValue<C, F> {
 
-    private static final String REDACTED = "<REDACTED>";
+    String SENSITIVE = "[SENSITIVE]";
 
-    private LogValue() {
-    }
+    C value();
 
-    public static <T> Sensitive<T> sensitive(T value) {
+    F fileValue();
+
+    static <T> Sensitive<T> sensitive(T value) {
         return new Sensitive<>(value);
     }
 
-    public static final class Sensitive<T> {
+    final class Sensitive<T> implements LogValue<T, String> {
 
         private final T value;
 
@@ -21,21 +22,19 @@ public final class LogValue {
             this.value = value;
         }
 
+        @Override
         public T value() {
             return value;
         }
 
-        String consoleValue() {
-            return String.valueOf(value);
-        }
-
-        String fileValue() {
-            return REDACTED;
+        @Override
+        public String fileValue() {
+            return SENSITIVE;
         }
 
         @Override
         public String toString() {
-            return REDACTED;
+            return SENSITIVE;
         }
 
         @Override

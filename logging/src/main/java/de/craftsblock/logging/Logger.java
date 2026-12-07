@@ -1,8 +1,10 @@
 package de.craftsblock.logging;
 
+import de.craftsblock.logging.mutate.LogLineMutator;
+
 import java.util.function.Consumer;
 
-public interface Logger {
+public interface Logger extends AutoCloseable {
 
     void info(String text);
 
@@ -34,7 +36,14 @@ public interface Logger {
 
     void consoleOnly(Consumer<Logger> action);
 
+    void registerMutator(LogLineMutator mutator);
+
+    void unregisterMutator(LogLineMutator mutator);
+
     void flush();
+
+    @Override
+    void close();
 
     default String format(String format, Object... args) {
         return String.format(format, args);

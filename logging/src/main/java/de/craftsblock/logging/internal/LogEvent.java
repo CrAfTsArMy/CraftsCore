@@ -10,9 +10,8 @@ public record LogEvent(
         LogLevel level,
         String loggerName,
         String threadName,
-        String consoleMessage,
-        String fileMessage,
+        String template,
+        Object[] arguments,
         LogDestination destination
-
 ) {
 }

@@ -1,34 +1,33 @@
 package de.craftsblock.logging;
 
+import de.craftsblock.logging.adapter.LogAdapter;
+
 import java.util.Objects;
 
-public interface LogValue<C, F> {
+public interface LogValue<T> {
 
     String SENSITIVE = "[SENSITIVE]";
 
-    C value();
+    T value(LogAdapter logAdapter);
 
-    F fileValue();
-
-    static <T> Sensitive<T> sensitive(T value) {
-        return new Sensitive<>(value);
+    static Sensitive sensitive(Object value) {
+        return new Sensitive(value);
     }
 
-    final class Sensitive<T> implements LogValue<T, String> {
+    final class Sensitive implements LogValue<Object> {
 
-        private final T value;
+        private final Object value;
 
-        private Sensitive(T value) {
+        private Sensitive(Object value) {
             this.value = value;
         }
 
         @Override
-        public T value() {
-            return value;
+        public Object value(LogAdapter adapter) {
+            return adapter.isPersistent() ? SENSITIVE : value;
         }
 
-        @Override
-        public String fileValue() {
+        public String sensitive() {
             return SENSITIVE;
         }
 

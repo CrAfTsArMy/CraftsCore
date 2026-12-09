@@ -1,45 +1,38 @@
 package de.craftsblock.logging.internal;
 
 import de.craftsblock.logging.LogValue;
+import de.craftsblock.logging.adapter.LogAdapter;
 
 public final class MessageFormatter {
 
     private MessageFormatter() {
     }
 
-    public static FormattedMessage format(String template, Object... arguments) {
+    public static String format(
+            String template,
+            Object[] arguments,
+            LogAdapter adapter
+    ) {
         String safeTemplate = String.valueOf(template);
         if (arguments == null || arguments.length == 0) {
-            return new FormattedMessage(
-                    safeTemplate,
-                    safeTemplate
-            );
+            return safeTemplate;
         }
 
-        Object[] consoleArgs = new Object[arguments.length];
-        Object[] fileArgs = new Object[arguments.length];
-
+        Object[] resolvedArguments = new Object[arguments.length];
         for (int i = 0; i < arguments.length; i++) {
             Object value = arguments[i];
 
-            if (value instanceof LogValue<?, ?> logValue) {
-                consoleArgs[i] = logValue.value();
-                fileArgs[i] = logValue.fileValue();
+            if (value instanceof LogValue<?> logValue) {
+                resolvedArguments[i] = logValue.value(adapter);
             } else {
-                consoleArgs[i] = value;
-                fileArgs[i] = value;
+                resolvedArguments[i] = value;
             }
         }
 
         try {
-
-            return new FormattedMessage(
-                    String.format(safeTemplate, consoleArgs),
-                    String.format(safeTemplate, fileArgs)
-            );
-
+            return String.format(safeTemplate, resolvedArguments);
         } catch (RuntimeException formattingFailure) {
-            return new FormattedMessage(safeTemplate, safeTemplate);
+            return safeTemplate;
         }
     }
 

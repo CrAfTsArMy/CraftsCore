@@ -4,7 +4,9 @@ import de.craftsblock.logging.mutate.LogLineMutator;
 
 import java.util.function.Consumer;
 
-public interface Logger extends AutoCloseable {
+public interface Logger<T extends Logger<T>> extends AutoCloseable {
+
+    LoggerBuilder<T> toBuilder();
 
     void info(String text);
 
@@ -26,15 +28,15 @@ public interface Logger extends AutoCloseable {
 
     void debug(String format, Object... args);
 
-    Logger cloneWithName(String name);
+    T cloneWithName(String name);
 
     boolean isDebug();
 
     void setDebug(boolean debug);
 
-    void atomic(Consumer<Logger> action);
+    void atomic(Consumer<T> action);
 
-    void consoleOnly(Consumer<Logger> action);
+    void consoleOnly(Consumer<T> action);
 
     void registerMutator(LogLineMutator mutator);
 

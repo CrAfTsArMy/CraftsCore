@@ -1,9 +1,9 @@
 package de.craftsblock.logging.internal;
 
-import de.craftsblock.logging.LogDestination;
 import de.craftsblock.logging.LogLevel;
-
+import de.craftsblock.logging.adapter.LogAdapter;
 import java.time.OffsetDateTime;
+import java.util.List;
 
 public record LogEvent(
         OffsetDateTime timestamp,
@@ -12,6 +12,10 @@ public record LogEvent(
         String threadName,
         String template,
         Object[] arguments,
-        LogDestination destination
+        List<LogAdapter> adapters
 ) {
+    public LogEvent {
+        arguments = arguments.clone();
+        adapters = List.copyOf(adapters);
+    }
 }

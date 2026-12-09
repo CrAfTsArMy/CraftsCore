@@ -9,6 +9,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -16,6 +17,7 @@ public final class FileAppender implements AutoCloseable {
 
     private static final Pattern ANSI = Pattern.compile("\u001B\\[[;\\d]*m");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+
     private final Path directory;
     private final int maxFiles;
 
@@ -126,6 +128,11 @@ public final class FileAppender implements AutoCloseable {
 
             writer = null;
         }
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(directory);
     }
 
 }
